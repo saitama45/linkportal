@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Vendor\Auth;
 
 use App\Http\Controllers\Controller;
 use App\Http\Services\AuditLogger;
+use App\Exceptions\OtpDeliveryFailed;
 use App\Http\Services\EmailOtpService;
 use App\Http\Services\NumberingService;
 use App\Http\Services\PortalNotifier;
@@ -76,9 +77,14 @@ class AuthController extends Controller
         }
 
         if (! $vendor->hasVerifiedEmail()) {
-            EmailOtpService::issue($vendor);
-
             $request->session()->put('otp_vendor_id', $vendor->id);
+
+            try {
+                EmailOtpService::issue($vendor);
+            } catch (OtpDeliveryFailed) {
+                // Still go to the code screen, so Resend can be used once mail works.
+                return redirect()->route('vendor.otp.show')->with('error', OtpDeliveryFailed::USER_MESSAGE);
+            }
 
             return redirect()->route('vendor.otp.show')
                 ->with('status', 'Enter the 6-digit code we emailed to '.$vendor->email.'.');
@@ -190,10 +196,16 @@ class AuthController extends Controller
                 ->with('success', 'Account created. An administrator will activate it and assign your store.');
         }
 
-        EmailOtpService::issue($vendor);
-
         // Deliberately NOT logged in: the account is unusable until verified.
         $request->session()->put('otp_vendor_id', $vendor->id);
+
+        try {
+            EmailOtpService::issue($vendor);
+        } catch (OtpDeliveryFailed) {
+            // The account exists now, so send them to the code screen anyway: a
+            // second registration would fail on the email already being taken.
+            return redirect()->route('vendor.otp.show')->with('error', OtpDeliveryFailed::USER_MESSAGE);
+        }
 
         return redirect()->route('vendor.otp.show')
             ->with('status', 'We emailed a 6-digit code to '.$vendor->email.'. Enter it to activate your login.');
@@ -266,7 +278,13 @@ class AuthController extends Controller
             return redirect()->route('vendor.login');
         }
 
-        if (EmailOtpService::issue($vendor) === null) {
+        try {
+            $issued = EmailOtpService::issue($vendor);
+        } catch (OtpDeliveryFailed) {
+            return back()->with('error', OtpDeliveryFailed::USER_MESSAGE);
+        }
+
+        if ($issued === null) {
             return back()->with('error', 'A code was just sent. Please wait a moment before requesting another.');
         }
 

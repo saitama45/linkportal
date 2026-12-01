@@ -2,13 +2,16 @@
 
 namespace Tests\Feature;
 
+use App\Exceptions\OtpDeliveryFailed;
 use App\Http\Services\EmailOtpService;
 use App\Models\EmailOtp;
+use App\Http\Middleware\ValidateCsrfToken;
 use App\Models\Vendor;
 use App\Notifications\VendorEmailOtp;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
+use Symfony\Component\Mailer\Exception\TransportException;
 use Tests\TestCase;
 
 class VendorEmailOtpTest extends TestCase
@@ -283,6 +286,70 @@ class VendorEmailOtpTest extends TestCase
         $this->assertTrue(auth('vendor')->check());
         $this->assertNotNull($vendor->fresh()->email_verified_at);
         Notification::assertNothingSentTo($vendor);
+    }
+
+    private function unverifiedSupplier(): Vendor
+    {
+        return Vendor::create([
+            'code' => 'VND-SUP-MAIL',
+            'name' => 'Mail Test Supplier',
+            'email' => 'mail-supplier@example.com',
+            'password' => 'password123',
+            'vendor_type' => 'Supplier',
+            'status' => 'active',
+            'is_active' => true,
+            'email_verified_at' => null,
+        ]);
+    }
+
+    public function test_a_failed_send_on_sign_in_says_so_and_saves_no_code(): void
+    {
+        $vendor = $this->unverifiedSupplier();
+        Notification::shouldReceive('send')->andThrow(new TransportException('Connection refused'));
+
+        $this->post('/login', ['email' => $vendor->email, 'password' => 'password123'])
+            ->assertRedirect(route('vendor.otp.show'))
+            ->assertSessionHas('error', OtpDeliveryFailed::USER_MESSAGE);
+
+        $this->assertSame(0, EmailOtp::where('vendor_id', $vendor->id)->count(), 'an unsent code was saved');
+        $this->assertFalse(auth('vendor')->check());
+
+        // No cooldown for a code that never went out: Resend is usable at once.
+        $this->assertSame(0, EmailOtpService::secondsUntilResend($vendor));
+    }
+
+    public function test_a_log_mailer_on_a_server_is_reported_instead_of_silently_swallowing_the_code(): void
+    {
+        // What a deploy with no MAIL_MAILER set ends up with.
+        $this->app['env'] = 'production';
+        config(['mail.default' => 'log']);
+        // CSRF is only skipped automatically while env is 'testing'.
+        $this->withoutMiddleware(ValidateCsrfToken::class);
+        $vendor = $this->unverifiedSupplier();
+
+        $this->post('/login', ['email' => $vendor->email, 'password' => 'password123'])
+            ->assertRedirect(route('vendor.otp.show'))
+            ->assertSessionHas('error', OtpDeliveryFailed::USER_MESSAGE);
+
+        Notification::assertNothingSentTo($vendor);
+        $this->assertSame(0, EmailOtp::where('vendor_id', $vendor->id)->count());
+    }
+
+    public function test_a_failed_resend_keeps_the_previous_code_valid(): void
+    {
+        $this->register();
+        $vendor = Vendor::where('email', 'otp@example.com')->firstOrFail();
+        $first = $this->sentCode($vendor);
+
+        $this->travel(EmailOtpService::RESEND_COOLDOWN_SECONDS + 1)->seconds();
+        Notification::shouldReceive('send')->andThrow(new TransportException('Connection refused'));
+
+        $this->post(route('vendor.otp.resend'))
+            ->assertSessionHas('error', OtpDeliveryFailed::USER_MESSAGE);
+
+        $this->post(route('vendor.otp.verify'), ['code' => $first])
+            ->assertRedirect(route('vendor.dashboard'));
+        $this->assertTrue(auth('vendor')->check());
     }
 
     public function test_an_unverified_supplier_signing_in_still_gets_a_code(): void

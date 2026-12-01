@@ -118,6 +118,11 @@ fi
 # configured" regardless of what the portal shows. Values are masked.
 echo "[entrypoint] Integration env check: GHELPDESK_URL=$([ -n "${GHELPDESK_URL:-}" ] && echo "set (len ${#GHELPDESK_URL})" || echo NO) | GHELPDESK_API_TOKEN=$([ -n "${GHELPDESK_API_TOKEN:-}" ] && echo "set (len ${#GHELPDESK_API_TOKEN})" || echo NO)"
 
+# Diagnostic: mail settings. Without MAIL_MAILER Laravel falls back to the `log`
+# mailer, which writes vendor OTP codes and password-reset links to the log and
+# never sends them. Secrets are masked.
+echo "[entrypoint] Mail env check: MAIL_MAILER=${MAIL_MAILER:-NOT SET (falls back to log; NO email is sent)} | MAIL_HOST=${MAIL_HOST:-NO} | MAIL_PORT=${MAIL_PORT:-NO} | MAIL_USERNAME=$([ -n "${MAIL_USERNAME:-}" ] && echo set || echo NO) | MAIL_PASSWORD=$([ -n "${MAIL_PASSWORD:-}" ] && echo "set (len ${#MAIL_PASSWORD})" || echo NO) | MAIL_FROM_ADDRESS=$([ -n "${MAIL_FROM_ADDRESS:-}" ] && echo set || echo NO)"
+
 # Build caches with the runtime environment now available.
 echo "[entrypoint] Caching config / routes / views..."
 php artisan config:clear --quiet || true

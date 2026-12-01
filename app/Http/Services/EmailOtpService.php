@@ -2,11 +2,14 @@
 
 namespace App\Http\Services;
 
+use App\Exceptions\OtpDeliveryFailed;
 use App\Models\EmailOtp;
 use App\Models\Vendor;
 use App\Notifications\VendorEmailOtp;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
+use Throwable;
 
 /**
  * Issues and checks the 6-digit code a vendor must enter before their account
@@ -21,9 +24,20 @@ class EmailOtpService
     /**
      * Replace any outstanding code with a fresh one and email it.
      * Returns null when the previous code is still within its resend cooldown.
+     *
+     * @throws OtpDeliveryFailed when the email cannot be delivered. Nothing is
+     *                           saved in that case, so an earlier code stays valid.
      */
     public static function issue(Vendor $vendor): ?EmailOtp
     {
+        // Check before touching any code: a mailer that never reaches an inbox
+        // would leave the vendor waiting for an email that is never sent.
+        if ($problem = self::deliveryProblem()) {
+            Log::error('Vendor OTP not sent: '.$problem, ['vendor_id' => $vendor->id]);
+
+            throw new OtpDeliveryFailed($problem);
+        }
+
         return DB::transaction(function () use ($vendor) {
             $latest = self::outstanding($vendor)->latest('id')->first();
 
@@ -44,10 +58,35 @@ class EmailOtpService
                 'expires_at' => now()->addMinutes(self::TTL_MINUTES),
             ]);
 
-            $vendor->notify(new VendorEmailOtp($code, self::TTL_MINUTES));
+            try {
+                $vendor->notify(new VendorEmailOtp($code, self::TTL_MINUTES));
+            } catch (Throwable $e) {
+                // Rethrowing rolls the transaction back: the unsent code is
+                // discarded and the previous one is not invalidated.
+                Log::error('Vendor OTP email failed to send.', ['vendor_id' => $vendor->id, 'exception' => $e]);
+
+                throw new OtpDeliveryFailed($e->getMessage(), 0, $e);
+            }
 
             return $otp;
         });
+    }
+
+    /**
+     * Why the configured mailer cannot deliver a code to a real inbox, or null
+     * when it can. `log` and `array` are fine for local work and tests, but on
+     * a server they discard every message without an error. `log` is also what
+     * Laravel uses when MAIL_MAILER is not set.
+     */
+    public static function deliveryProblem(): ?string
+    {
+        $mailer = (string) config('mail.default');
+
+        if (in_array($mailer, ['log', 'array'], true) && ! app()->environment('local', 'testing')) {
+            return "mail driver is '{$mailer}', so the email is never sent. Set MAIL_MAILER and the SMTP settings for this environment.";
+        }
+
+        return null;
     }
 
     /**

@@ -124,6 +124,7 @@ const submit = () => {
 const startCooldown = (seconds) => {
     cooldown.value = seconds;
     clearInterval(timer);
+    if (seconds <= 0) return;
     timer = setInterval(() => {
         if (--cooldown.value <= 0) {
             clearInterval(timer);
@@ -141,7 +142,9 @@ const resend = () => {
             preserveScroll: true,
             onFinish: () => {
                 resending.value = false;
-                startCooldown(60);
+                // The server's figure: 0 after a failed send, so Resend stays
+                // usable instead of locking for a code that never went out.
+                startCooldown(props.resendAvailableIn);
             },
         }
     );

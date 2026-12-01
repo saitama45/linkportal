@@ -122,6 +122,10 @@ Application settings**. Click **New application setting** for each row, then
 | `OCR_SERVICE_URL` | optional — defaults to `http://127.0.0.1:8077` |
 | `GHELPDESK_URL` / `GHELPDESK_API_TOKEN` | ghelpdesk integration |
 | `LINKPORTAL_URL` / `LINKPORTAL_API_TOKEN` | reverse integration |
+| `MAIL_MAILER` | `smtp`. **Required.** Without it Laravel uses the `log` mailer, so vendor OTP codes and password-reset emails are never sent |
+| `MAIL_HOST` / `MAIL_PORT` | e.g. `smtp.gmail.com` / `587` (STARTTLS is negotiated automatically; `MAIL_ENCRYPTION` is not read by Laravel 12) |
+| `MAIL_USERNAME` / `MAIL_PASSWORD` | SMTP login (for Gmail, an App Password, not the account password) |
+| `MAIL_FROM_ADDRESS` / `MAIL_FROM_NAME` | sender shown on outgoing mail |
 | `IMAP_HOST` / `IMAP_PORT` / `IMAP_ENCRYPTION` / `IMAP_USERNAME` / `IMAP_PASSWORD` | only if using email intake |
 | `RUN_MIGRATIONS_ON_STARTUP` | `false` — shared DB already has the schema; never blanket-migrate it (see Part 2) |
 
